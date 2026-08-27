@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/safetta-mri/sensitivity-development-ledger-v1.schema.json",
+  "title": "SafeTTA-MRI sensitivity development ledger v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "purpose", "run_id", "instrumentation_id", "evaluator_id", "recorded_at_utc", "protocol_config_sha256", "implementation_manifest_sha256", "data_split_manifest_sha256", "estimator_id", "access_audit_scope", "access_log_complete", "accessed_volume_ids", "observations"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "purpose": {"const": "sensitivity_development_observations_v1"},
+    "run_id": {"$ref": "#/$defs/identifier"},
+    "instrumentation_id": {"$ref": "#/$defs/identifier"},
+    "evaluator_id": {"$ref": "#/$defs/identifier"},
+    "recorded_at_utc": {"type": "string", "format": "date-time", "pattern": "(?:Z|\\+00:00)$"},
+    "protocol_config_sha256": {"$ref": "#/$defs/sha256"},
+    "implementation_manifest_sha256": {"$ref": "#/$defs/sha256"},
+    "data_split_manifest_sha256": {"$ref": "#/$defs/sha256"},
+    "estimator_id": {"$ref": "#/$defs/identifier"},
+    "access_audit_scope": {"const": "complete_instrumented_sensitivity_validation_run_v1"},
+    "access_log_complete": {"const": true},
+    "accessed_volume_ids": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/identifier"}},
+    "observations": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/observation"}}
+  },
+  "$defs": {
+    "identifier": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"},
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "observation": {
+      "type": "object", "additionalProperties": false,
+      "required": ["record_id", "volume_id", "data_role", "estimator_id", "endpoint_id", "observed_value"],
+      "properties": {
+        "record_id": {"$ref": "#/$defs/identifier"},
+        "volume_id": {"$ref": "#/$defs/identifier"},
+        "data_role": {"const": "tta_development"},
+        "estimator_id": {"$ref": "#/$defs/identifier"},
+        "endpoint_id": {"$ref": "#/$defs/identifier"},
+        "observed_value": {"type": "number"}
+      }
+    }
+  }
+}

@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/safetta-mri/inference-calibration-scenario-v1.schema.json",
+  "title": "SafeTTA-MRI diagnostic inference-calibration scenario",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "analysis_version", "calibration_status", "formal_validation_permitted", "config", "inferential_target", "bootstrap_scheme", "factorial_data_generating_model", "rates", "limitations"],
+  "properties": {
+    "schema_version": {"const": "safetta-inference-calibration-v1"},
+    "analysis_version": {"const": "3.0.0"},
+    "calibration_status": {"const": "diagnostic_only_no_acceptance_decision"},
+    "formal_validation_permitted": {"const": false},
+    "config": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["simulations", "volumes", "training_seeds", "bootstrap_replicates", "permutations", "confidence_level", "family_wise_alpha", "volume_effect_sd", "seed_effect_sd", "volume_seed_effect_sd", "distribution", "seed_target", "pvalue_method", "rng_seed"],
+      "properties": {
+        "simulations": {"const": 2000},
+        "volumes": {"type": "integer", "minimum": 1},
+        "training_seeds": {"const": 3},
+        "bootstrap_replicates": {"const": 2000},
+        "permutations": {"const": 5000},
+        "confidence_level": {"const": 0.95},
+        "family_wise_alpha": {"const": 0.05},
+        "volume_effect_sd": {"const": 0.03},
+        "seed_effect_sd": {"const": 0.03},
+        "volume_seed_effect_sd": {"const": 0.02},
+        "distribution": {"enum": ["gaussian", "student_t3", "centered_lognormal"]},
+        "seed_target": {"enum": ["fixed_conditional", "random_superpopulation_stress"]},
+        "pvalue_method": {"const": "studentized_wild_bootstrap"},
+        "rng_seed": {"enum": [420101, 420102, 420201, 420202, 420301, 420302]}
+      },
+      "allOf": [
+        {"if": {"properties": {"distribution": {"const": "gaussian"}, "seed_target": {"const": "fixed_conditional"}}}, "then": {"properties": {"rng_seed": {"const": 420101}}}},
+        {"if": {"properties": {"distribution": {"const": "gaussian"}, "seed_target": {"const": "random_superpopulation_stress"}}}, "then": {"properties": {"rng_seed": {"const": 420102}}}},
+        {"if": {"properties": {"distribution": {"const": "student_t3"}, "seed_target": {"const": "fixed_conditional"}}}, "then": {"properties": {"rng_seed": {"const": 420201}}}},
+        {"if": {"properties": {"distribution": {"const": "student_t3"}, "seed_target": {"const": "random_superpopulation_stress"}}}, "then": {"properties": {"rng_seed": {"const": 420202}}}},
+        {"if": {"properties": {"distribution": {"const": "centered_lognormal"}, "seed_target": {"const": "fixed_conditional"}}}, "then": {"properties": {"rng_seed": {"const": 420301}}}},
+        {"if": {"properties": {"distribution": {"const": "centered_lognormal"}, "seed_target": {"const": "random_superpopulation_stress"}}}, "then": {"properties": {"rng_seed": {"const": 420302}}}}
+      ]
+    },
+    "inferential_target": {"const": "acquisition-volume population conditional on the fixed prespecified training checkpoints"},
+    "bootstrap_scheme": {"const": "volume-only resampling after averaging fixed prespecified training seeds"},
+    "factorial_data_generating_model": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["B3", "B4", "B5", "P", "global_null"],
+      "properties": {
+        "B3": {"const": "base"},
+        "B4": {"const": "base + adaptation"},
+        "B5": {"const": "base + conditioning"},
+        "P": {"const": "base + adaptation + conditioning + interaction"},
+        "global_null": {"const": "all component means equal zero"}
+      }
+    },
+    "rates": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["raw_type_i", "holm_type_i", "holm_fwer", "marginal_ci_coverage", "compound_gate_false_pass", "all_factorial_gates_false_pass", "c0_boundary_ci_coverage", "c0_boundary_false_no_harm"],
+      "properties": {
+        "raw_type_i": {"$ref": "#/$defs/familyRates"},
+        "holm_type_i": {"$ref": "#/$defs/familyRates"},
+        "holm_fwer": {"$ref": "#/$defs/rate"},
+        "marginal_ci_coverage": {"$ref": "#/$defs/familyRates"},
+        "compound_gate_false_pass": {"$ref": "#/$defs/familyRates"},
+        "all_factorial_gates_false_pass": {"$ref": "#/$defs/rate"},
+        "c0_boundary_ci_coverage": {"$ref": "#/$defs/rate"},
+        "c0_boundary_false_no_harm": {"$ref": "#/$defs/rate"}
+      }
+    },
+    "limitations": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}
+  },
+  "$defs": {
+    "rate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["events", "trials", "estimate", "monte_carlo_confidence_level", "monte_carlo_ci_low", "monte_carlo_ci_high"],
+      "properties": {
+        "events": {"type": "integer", "minimum": 0},
+        "trials": {"type": "integer", "minimum": 1},
+        "estimate": {"type": "number", "minimum": 0, "maximum": 1},
+        "monte_carlo_confidence_level": {"const": 0.95},
+        "monte_carlo_ci_low": {"type": "number", "minimum": 0, "maximum": 1},
+        "monte_carlo_ci_high": {"type": "number", "minimum": 0, "maximum": 1}
+      }
+    },
+    "familyRates": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["P_vs_B5", "P_vs_B4", "factorial_interaction"],
+      "properties": {
+        "P_vs_B5": {"$ref": "#/$defs/rate"},
+        "P_vs_B4": {"$ref": "#/$defs/rate"},
+        "factorial_interaction": {"$ref": "#/$defs/rate"}
+      }
+    }
+  }
+}

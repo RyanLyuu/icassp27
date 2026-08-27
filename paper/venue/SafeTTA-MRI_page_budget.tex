@@ -1,0 +1,156 @@
+\documentclass[conference]{IEEEtran}
+
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{url}
+
+\newcommand{\RR}{\textcolor{red!70!black}{\textbf{RESULT REQUIRED}}}
+\newcommand{\HR}{\textcolor{red!70!black}{\textbf{HUMAN VERIFICATION REQUIRED}}}
+\newcommand{\placeholder}[2]{%
+  \fbox{\parbox[c][#1][c]{0.96\columnwidth}{\centering\small\textbf{#2}\\Internal size placeholder; no scientific result is implied.}}}
+
+\title{SafeTTA-MRI: Measurement-Validated Low-Dimensional Test-Time Adaptation under Unseen MRI Sampling Operators}
+
+\author{\IEEEauthorblockN{Authors unresolved---internal page-budget proof only}
+\IEEEauthorblockA{Affiliations and declarations require responsible-author completion}}
+
+\begin{document}
+\maketitle
+
+\begin{center}
+\fbox{\parbox{0.94\linewidth}{\centering\footnotesize
+\textbf{NOT FOR SUBMISSION.} Generic IEEE conference scaffold, not a verified ICASSP 2027 author kit. Results, governance, citations, and authorship are incomplete.}}
+\end{center}
+
+\begin{abstract}
+Learned accelerated-MRI reconstruction can degrade when the deployment sampling operator differs from training. We study whether amortized conditioning on the observed sampling mask and a constrained residual test-time update have complementary value. SafeTTA-MRI maps the full discrete Cartesian mask to a continuous-valued embedding in a six-cascade multi-coil unrolled network and adapts only a volume-shared 32-dimensional latent. Following established zero-shot self-supervision, acquired k-space is divided into disjoint input, optimization, and guard sets; the guard selects among prespecified checkpoints and can restore the frozen reconstruction. A matched two-by-two design separates operator conditioning, adaptation, and their interaction under held-out acceleration, mask-family, and calibration configurations. \RR: analyzed acquisition volumes, paired NMSE effect and 95\% interval, material-harm rate, time, and memory. Claims will be restricted to the observed acquisition settings.
+\end{abstract}
+
+\section{Introduction}
+Accelerated MRI is an acquisition-dependent inverse problem. Classical compressed sensing and parallel imaging impose structure on undersampled measurements, while learned variational and model-based networks combine explicit data fidelity with learned priors~\cite{lustig2007sparse,hammernik2018variational,aggarwal2019modl,sriram2020varnet}. Their performance can deteriorate under changes in sampling, signal-to-noise ratio, contrast, or anatomy~\cite{knoll2019generalization}.
+
+Two mature lines of work bound the novelty of this study. Acquisition-aware universal models condition reconstruction on context, masks, or operators~\cite{ramanarayanan2020mac,jatyani2025unified}. Physics-based self-supervision withholds acquired measurements for training or scan-specific adaptation~\cite{yaman2020ssdu,hosseini2020scanft,yaman2022zeroshot,darestani2022ttt,zhao2024adapt}. We therefore do not claim that operator-aware reconstruction, held-out k-space supervision, or MRI test-time adaptation is new.
+
+We ask a narrower question: does a full spatial sampling-mask embedding complement an extremely low-dimensional residual update under controlled operator-only shifts? The hypotheses are that conditioning improves over a matched operator-invariant descriptor, latent adaptation improves over the corresponding frozen model, and their factorial interaction is beneficial without unacceptable in-distribution degradation or material-harm frequency. These are prospective claims until the sealed experiment is complete.
+
+\section{Method}
+\subsection{Forward model and conditioning}
+For volume $v$, slice $s$, and coil $c$,
+\begin{equation}
+y_{vsc}=P_{\Omega_\phi}{\cal F}(S_{vsc}\odot x_{vs})+\epsilon_{vsc},
+\end{equation}
+where $P_{\Omega_\phi}$ selects acquired Cartesian phase-encoding lines. The observed sampling descriptor is $\phi=(m_\Omega,R_{\rm eff},r_{\rm ACS})$; noise, anatomy, contrast, scanner, and site changes are not called operator-only shifts.
+
+For phase-encode location $j$, a two-layer 1-D CNN receives $[m_\Omega(j),2j/(W-1)-1]$. Global pooling followed by $\log R_{\rm eff}$ and $r_{\rm ACS}$ produces $z_0\in\mathbb R^{32}$. A compact six-cascade unrolled SENSE model performs
+\begin{align}
+r_s^k&=x_s^k-\tau_k(z)A_{\Theta,s}^{*}
+ (A_{\Theta,s}x_s^k-y_{s,\Theta}),\\
+x_s^{k+1}&=r_s^k+D_{\theta_k}(r_s^k;z),
+\end{align}
+where bounded FiLM modulates the regularizer and a bounded scalar head modulates $\tau_k$. Source training uses magnitude-$\ell_1$ loss against the center-cropped reference after undoing the input-only normalization scale. Sensitivity maps are estimated solely from ACS lines available in the input set.
+
+\subsection{Residual adaptation without measurement leakage}
+At test time $z_v=z_0+u_v$, with $u_v^{(0)}=0$ and only $u_v\in\mathbb R^{32}$ trainable. The same latent is shared by selected central slices of a volume; all network and sensitivity-estimation parameters remain frozen.
+
+The acquired set is split as
+\begin{equation}
+\Omega=\Theta\;\dot\cup\;\Lambda_{\rm opt}\;\dot\cup\;\Gamma_{\rm guard}.
+\end{equation}
+All ACS lines enter $\Theta$. Four $|k_y|$ strata allocate remaining lines in locked 70/20/10 proportions. Only $y_\Theta$ enters normalization, sensitivity estimation, reconstruction, and data consistency. $y_{\Lambda}$ supplies gradients, while $y_\Gamma$ never does. The known full binary mask can be encoded without exposing held-out measurement values.
+
+For selected slices $\mathcal C_v$,
+\begin{equation}
+{\cal L}_{\rm opt}(u)=\frac{1}{|\mathcal C_v|}\sum_{s\in\mathcal C_v}
+\frac{\|P_\Lambda{\cal F}S_s\hat x_s(u)-y_{s,\Lambda}\|_2^2}
+{\|y_{s,\Lambda}\|_2^2+10^{-8}}+
+10^{-3}\frac{\|u\|_2^2}{32}.
+\end{equation}
+The checkpoint candidate set includes $u=0$. Guard loss identifies its strict global minimum among reached checkpoints; a locked relative-improvement margin then accepts that checkpoint or restores $u=0$. The final reconstruction uses all acquired measurements only after selection. Guard consistency is a proxy and cannot certify unmeasured anatomy.
+
+\begin{figure}[t]
+\centering
+\placeholder{1.30in}{Fig. 1: final leakage-controlled method/data-flow diagram}
+\caption{Reserved footprint. The final figure must show all value paths from $\Theta$, $\Lambda$, and $\Gamma$, the frozen parameter boundary, rollback, and the full-measurement final reconstruction.}
+\label{fig:flow}
+\end{figure}
+
+\section{Experimental Protocol}
+\subsection{Data, shifts, and comparisons}
+The candidate dataset is NYU fastMRI multi-coil knee~\cite{knoll2020fastmri}. \HR: lawful access, applicable agreement, institutional determination, release/version, retention, exclusions, and split evidence. Each acquisition remains intact. Acquisition volume is the planned analysis unit; patient disjointness and cross-volume independence are not claimed without an authorized grouping key.
+
+Source masks are variable-density random Cartesian at $(R,\mathrm{ACS})=(4,8\%)$ and $(6,6\%)$. Sealed testing is planned for: C0, VDR $(4,8\%)$; C1, VDR $(8,4\%)$; C2, bounded-jitter equispaced $(4,8\%)$; and C3, bounded-jitter equispaced $(8,4\%)$. C1--C3 form the equal-weight OOD composite.
+
+The core matched factorial is:
+\begin{table}[t]
+\caption{Core matched comparison.}
+\label{tab:factorial}
+\centering
+\footnotesize
+\begin{tabular}{lll}
+\toprule
+ID & operator initializer & test-time update\\
+\midrule
+B3 & fixed legal descriptor & none\\
+B4 & fixed legal descriptor & 32-D latent\\
+B5 & observed spatial mask & none\\
+P  & observed spatial mask & 32-D latent\\
+\bottomrule
+\end{tabular}
+\end{table}
+B3/B4 and B5/P respectively share identical source checkpoints within each of three prespecified training seeds. Zero-filled and iterative CS/SENSE baselines use the same measurements and target-isolation rules. At least one reproducible external MRI comparator must be selected and implemented before submission; no unimplemented comparator is counted as a current repository capability.
+
+\subsection{Endpoints and inference}
+Mask repetitions are arithmetically averaged before paired log-NMSE contrasts, and C1--C3 are equally weighted. The three named training seeds are prespecified algorithmic repeats. The primary estimand first averages these fixed seeds within each acquisition volume and generalizes over acquisition-volume analysis units using a volume-only paired bootstrap. Per-seed effects are descriptive. The confirmatory family comprises P--B5, P--B4, and the log-scale factorial interaction $(P-B5)-(B4-B3)$; two-sided studentized wild-bootstrap tests use Holm control, while sign flipping is sensitivity-only. P--B5 additionally requires at least 3\% observed relative NMSE improvement; C0 has a prespecified no-harm bound. \textbf{CALIBRATION EVIDENCE REQUIRED:} the locked CI/test implementation must pass the six-scenario type-I, family-wise-error, coverage, and boundary diagnostics before sealing.
+
+Primary image-domain evaluation uses the archived fastMRI center-crop convention, pooled volume NMSE/PSNR, and slice-wise SSIM with a shared reference-volume range. Secondary outputs distinguish raw negative adaptation, material harm ($>10\%$ NMSE degradation), normal rollback, execution fallback, and failed deployment. Reliability wording requires every condition-specific and composite material-harm 95\% upper confidence bound to remain at or below 10\%; point fractions alone are descriptive. Complete planned-grid coverage and an immutable result bundle are required; unexplained missing cells make affected estimands non-evaluable.
+
+\section{Results}
+\RR. No scientific value may be entered until lawful data access, governance evidence, development validation, final design sealing, and complete execution are available.
+
+\begin{table}[t]
+\caption{Reserved primary result footprint; all cells are intentionally empty.}
+\label{tab:results}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2.4pt}
+\begin{tabular}{lcccc}
+\toprule
+Method & C0 NMSE & OOD $\Delta$ & harm [CI] & s/vol.\\
+\midrule
+Zero-filled / CS-SENSE & --- & --- & n/a & ---\\
+B3/B4/B5 & --- & --- & --- & ---\\
+P (SafeTTA-MRI) & --- & --- [95\% CI] & --- & ---\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\placeholder{1.15in}{Fig. 2: paired factorial interaction and per-seed estimates}
+\caption{Reserved footprint. Points will be acquisition-volume paired contrasts; intervals and denominators must match the sealed analysis.}
+\label{fig:interaction}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\placeholder{1.10in}{Fig. 3: prespecified representative/worst-case reconstructions}
+\caption{Reserved footprint. Case selection, crop, intensity scale, and error-map range must be deterministic and reported.}
+\label{fig:cases}
+\end{figure}
+
+\section{Discussion and Conclusion}
+\RR. The discussion will report whether conditioning, residual adaptation, and their interaction met the sealed estimands; whether C0, material-harm, time, and memory gates were satisfied; how fallback/failure affected intention-to-deploy results; and where guard loss disagreed with offline quality. Negative or inconclusive outcomes will narrow the conclusion rather than modify the protocol.
+
+Regardless of outcome, limitations include retrospective 2-D Cartesian undersampling, one primary dataset, acquisition-volume rather than verified patient-level inference unless linkage is authorized, proxy image metrics without reader evaluation, sensitivity-estimation error, and the inability of measured k-space consistency to certify unmeasured anatomy. No clinical-safety or diagnostic-benefit claim follows.
+
+\section*{Compliance and Ethical Standards}
+\HR: governance/ethics determination, funding and sponsor role, conflicts, contributions, data/code/model availability, and policy-compliant AI-assistance disclosure. fastMRI data will not be redistributed.
+
+\clearpage
+\bibliographystyle{IEEEtran}
+\bibliography{../references}
+
+\end{document}

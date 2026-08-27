@@ -1,0 +1,38 @@
+# Resolved on 2026-08-18 with uv 0.11.21 and
+# `uv pip install -e ".[dev,analysis]" --torch-backend=auto`.
+# Platform: Windows x86_64; selected PyTorch backend: CUDA 13.0.
+# This is an environment snapshot, not a cross-platform solver lock.
+colorama==0.4.6
+coverage==7.15.4
+filelock==3.32.3
+fsspec==2026.7.0
+h5py==3.16.0
+imageio==2.37.4
+iniconfig==2.3.0
+jinja2==3.1.6
+lazy-loader==0.5
+markupsafe==3.0.3
+mpmath==1.3.0
+networkx==3.6.1
+numpy==2.5.2
+packaging==24.1
+pandas==3.0.5
+patsy==1.0.2
+pillow==12.3.0
+pluggy==1.6.0
+pygments==2.21.0
+pytest==9.1.1
+pytest-cov==7.1.0
+python-dateutil==2.9.0.post0
+pyyaml==6.0.3
+ruff==0.16.3
+scikit-image==0.26.0
+scipy==1.18.0
+setuptools==78.1.0
+six==1.17.0
+statsmodels==0.14.6
+sympy==1.14.0
+tifffile==2026.8.16
+torch==2.13.0+cu130
+typing-extensions==4.16.0
+tzdata==2026.3

@@ -1,0 +1,38 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+build/
+dist/
+*.egg-info/
+
+# Data, checkpoints, and run artifacts are never committed by default.
+data/
+checkpoints/
+runs/
+results/raw/
+*.h5
+*.hdf5
+*.pt
+*.pth
+
+# Local LaTeX build and visual-inspection intermediates; keep the reviewed PDF explicitly.
+paper/venue/*.aux
+paper/venue/*.bbl
+paper/venue/*.blg
+paper/venue/*.fdb_latexmk
+paper/venue/*.fls
+paper/venue/*.log
+paper/venue/SafeTTA-MRI_page_budget-*.png
+
+# Local access/governance records may contain sensitive identifiers.
+evidence/private/
+
+
+brain_multicoil_train_batch_9.tar.xz
+knee_multicoil_train_batch_3.tar.xz
+brain_multicoil_train_batch_9.tar.xz.parts/
+fastMRI/

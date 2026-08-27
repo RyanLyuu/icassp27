@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/safetta-mri/data-governance-attestation-v2.schema.json",
+  "title": "SafeTTA-MRI data-governance integrity attestation v2",
+  "description": "Path-free integrity bindings for private governance evidence. Schema validity does not establish legal or ethics sufficiency.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version", "purpose", "attestation_id", "dataset_id", "decision",
+    "software_validation_scope", "accountable_reviewer", "dataset_release", "terms_or_dua",
+    "institutional_determination", "access_authorization", "retention_and_disclosure",
+    "access_authorized", "terms_accepted", "institutional_use_authorized",
+    "sealed_test_use_authorized", "grouping_key_verified", "manifest_sha256"
+  ],
+  "properties": {
+    "schema_version": {"const": 2},
+    "purpose": {"const": "data_governance_integrity_attestation_v2"},
+    "attestation_id": {"$ref": "#/$defs/identifier"},
+    "dataset_id": {"$ref": "#/$defs/identifier"},
+    "decision": {"enum": ["authorized", "rejected", "pending"]},
+    "software_validation_scope": {"const": "integrity_and_schema_only_not_legal_or_ethics_sufficiency"},
+    "accountable_reviewer": {
+      "type": "object", "additionalProperties": false,
+      "required": ["reviewer_id", "reviewer_role", "reviewed_at_utc", "legal_and_ethics_sufficiency_determined_by_human"],
+      "properties": {
+        "reviewer_id": {"$ref": "#/$defs/identifier"},
+        "reviewer_role": {"$ref": "#/$defs/identifier"},
+        "reviewed_at_utc": {"$ref": "#/$defs/utcTimestamp"},
+        "legal_and_ethics_sufficiency_determined_by_human": {"type": "boolean"}
+      }
+    },
+    "dataset_release": {
+      "type": "object", "additionalProperties": false,
+      "required": ["release_id", "release_date", "evidence_sha256"],
+      "properties": {
+        "release_id": {"$ref": "#/$defs/identifier"},
+        "release_date": {"$ref": "#/$defs/date"},
+        "evidence_sha256": {"$ref": "#/$defs/sha256"}
+      }
+    },
+    "terms_or_dua": {
+      "type": "object", "additionalProperties": false,
+      "required": ["document_id", "document_version", "effective_date", "accepted_at_utc", "evidence_sha256"],
+      "properties": {
+        "document_id": {"$ref": "#/$defs/identifier"},
+        "document_version": {"$ref": "#/$defs/identifier"},
+        "effective_date": {"$ref": "#/$defs/date"},
+        "accepted_at_utc": {"$ref": "#/$defs/utcTimestamp"},
+        "evidence_sha256": {"$ref": "#/$defs/sha256"}
+      }
+    },
+    "institutional_determination": {
+      "type": "object", "additionalProperties": false,
+      "required": ["determination_id", "document_version", "determination_type", "decision_date", "expires_at_utc", "evidence_sha256"],
+      "properties": {
+        "determination_id": {"$ref": "#/$defs/identifier"},
+        "document_version": {"$ref": "#/$defs/identifier"},
+        "determination_type": {"enum": ["institutional_irb_approved", "institutional_irb_exempt", "institutional_not_human_subjects_research", "institutional_governance_approved"]},
+        "decision_date": {"$ref": "#/$defs/date"},
+        "expires_at_utc": {"anyOf": [{"$ref": "#/$defs/utcTimestamp"}, {"type": "null"}]},
+        "evidence_sha256": {"$ref": "#/$defs/sha256"}
+      }
+    },
+    "access_authorization": {
+      "type": "object", "additionalProperties": false,
+      "required": ["authorization_id", "document_version", "granted_at_utc", "expires_at_utc", "evidence_sha256"],
+      "properties": {
+        "authorization_id": {"$ref": "#/$defs/identifier"},
+        "document_version": {"$ref": "#/$defs/identifier"},
+        "granted_at_utc": {"$ref": "#/$defs/utcTimestamp"},
+        "expires_at_utc": {"anyOf": [{"$ref": "#/$defs/utcTimestamp"}, {"type": "null"}]},
+        "evidence_sha256": {"$ref": "#/$defs/sha256"}
+      }
+    },
+    "retention_and_disclosure": {
+      "type": "object", "additionalProperties": false,
+      "required": ["policy_id", "document_version", "effective_date", "retention_condition_code", "redistribution_permitted", "aggregate_results_publication_permitted", "evidence_sha256"],
+      "properties": {
+        "policy_id": {"$ref": "#/$defs/identifier"},
+        "document_version": {"$ref": "#/$defs/identifier"},
+        "effective_date": {"$ref": "#/$defs/date"},
+        "retention_condition_code": {"$ref": "#/$defs/identifier"},
+        "redistribution_permitted": {"type": "boolean"},
+        "aggregate_results_publication_permitted": {"type": "boolean"},
+        "evidence_sha256": {"$ref": "#/$defs/sha256"}
+      }
+    },
+    "access_authorized": {"type": "boolean"},
+    "terms_accepted": {"type": "boolean"},
+    "institutional_use_authorized": {"type": "boolean"},
+    "sealed_test_use_authorized": {"type": "boolean"},
+    "grouping_key_verified": {"const": false},
+    "manifest_sha256": {"$ref": "#/$defs/sha256"}
+  },
+  "$defs": {
+    "identifier": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"},
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "date": {"type": "string", "format": "date"},
+    "utcTimestamp": {"type": "string", "format": "date-time", "pattern": "(?:Z|\\+00:00)$"}
+  }
+}

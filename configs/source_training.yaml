@@ -1,0 +1,43 @@
+schema_version: 1
+
+# Source-only configuration.  This file intentionally contains no development-
+# operator, sealed-test, or protocol-seal material.  It remains a candidate
+# configuration until source-development validation is complete.
+model:
+  architecture_id: compact_conditioned_unrolled_sense_v1
+  cascades: 6
+  latent_dim: 32
+  hidden_channels: 24
+  bottleneck_channels: 32
+  operator_encoder_hidden_channels: 24
+  operator_encoder_kernel_size: 5
+  film_strength: 0.1
+  base_dc_step: 0.1
+  minimum_dc_step: 0.0001
+  maximum_dc_step: 1.0
+  dc_modulation_bound: 0.5
+
+source_operators:
+  family: variable_density_random
+  conditions:
+    - id: S0
+      effective_acceleration: 4
+      acs_fraction: 0.08
+    - id: S1
+      effective_acceleration: 6
+      acs_fraction: 0.06
+
+training:
+  optimizer: adam
+  learning_rate: 0.001
+  weight_decay: 0.0
+  epochs: 50
+  max_steps: 100000
+  gradient_clip_norm: 1.0
+  amp_policy: cuda_if_available
+  augmentation_probability: 0.50
+  augmentation_removal_fraction: 0.20
+  checkpoint_selection:
+    metric: development_magnitude_l1
+    direction: minimize
+  early_stopping_patience: 8
