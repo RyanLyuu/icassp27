@@ -1,154 +1,126 @@
-# SafeTTA-MRI
+# Measure Before You Adapt MRI
 
-SafeTTA-MRI studies test-time adaptation for accelerated multi-coil MRI when the
-sampling mask at test time differs from the masks seen during training.
+This project asks one narrow question: can measurements available before test-time
+adaptation predict the volume-specific benefit of a fixed MRI reconstruction TTA
+procedure?
 
-The model backbone and sampling-operator encoder are frozen at test time. Only a
-small volume-level latent vector is updated. Acquired k-space is split into three
-disjoint parts:
-
-- `theta`: reconstruction input and data consistency;
-- `lambda`: self-supervised adaptation loss;
-- `gamma`: held-out guard loss used for early stopping and rollback.
-
-The guard is a quality proxy, not a clinical safety certificate. Development-only
-diagnostics compare guard decisions with target NMSE after adaptation has finished;
-targets never enter adaptation or checkpoint selection.
-
-## Status
-
-Implemented:
-
-- 2D multi-coil Cartesian MRI operators and retrospective masks;
-- compact operator-conditioned unrolled reconstruction network;
-- frozen, latent-only guarded adaptation;
-- B3/B4/B5/P paired benchmark;
-- zero-filled and iterative classical baselines;
-- checkpoint-level guard diagnostics;
-- source training, formal benchmark, result materialization, and statistical analysis;
-- synthetic tests for the complete SafeTTA data flow.
-
-Not yet completed:
-
-- training source checkpoints on authorized fastMRI data;
-- sealing the current draft protocol;
-- running the real benchmark and filling the paper tables.
-
-No real-data result is included in this repository.
-
-## Project Layout
+The primary Stage-II target is the paired PSNR improvement over the same frozen backbone:
 
 ```text
-configs/                     experiment and source-training settings
-src/safetta_mri/
-  conditioning.py            sampling-mask encoder
-  model.py                   compact conditioned reconstruction network
-  system.py                  model/latent integration
-  adaptation.py              latent TTA, guard checks, rollback
-  benchmark.py               B3/B4/B5/P paired evaluation
-  safety_diagnostics.py      guard-vs-quality statistics
-  fastmri.py, data.py        fastMRI readers and volume metadata
-  operators.py, masks.py     MRI forward/adjoint operators and masks
-  training.py                source-model training
-  statistics.py              paired statistical analysis
-scripts/                     command-line entry points
-tests/                       executable behavior and leakage-boundary tests
-protocol/experiment_protocol.md
-paper/                       ICASSP draft and references
+delta_psnr_db = PSNR_fixed_tta - PSNR_no_tta
 ```
 
-`schemas/`, `evidence/`, and the provenance modules support the formal result
-runner. They are not part of the reconstruction method itself.
+Positive values are beneficial; the first worthwhile-TTA threshold is `+0.5 dB`.
+The deployed predictor never receives a fully sampled target, an adapted reconstruction,
+a TTA trajectory, or a post-adaptation metric. SSIM and NMSE remain auxiliary outcomes.
+
+## Study Flow
+
+1. Run the public ICML 2022 jointly trained VarNet on all acquired measurements (`No-TTA`).
+2. Run a second frozen forward with predeclared probe lines hidden.
+3. Extract acquisition, initial-image, and held-out measurement features.
+4. Run the public per-slice TTT recipe with a 5% self-validation split and sliding-window early stopping.
+5. Reconstruct once more from all acquired measurements.
+6. Use the fully sampled target offline to materialize per-volume benefit labels.
+7. Test single-condition heterogeneity, then evaluate delta-PSNR prediction with strict
+   volume-level cross-validation and disjoint train/test volumes.
+
+Stage I is a hard go/no-go. If fixed TTA benefit is not heterogeneous within shifts,
+the predictor study stops. Stage II proceeds only if measurement-grounded prediction
+outperforms OOD severity and initial-quality controls on unseen shift families.
+
+## Preserved Components
+
+Only generic MRI infrastructure remains from the earlier repository: Cartesian MRI
+operators and masks, fastMRI reading/cropping, image metrics, and synthetic engineering
+data. The earlier research method and its experiment stack are not part of this tree.
+
+The formal Stage I baseline is Darestani et al. (ICML 2022), not a normal supervised
+fastMRI VarNet. The public repository commit, joint supervised/self-supervised knee
+checkpoint hash, 12-cascade architecture, BART ESPIRiT command, TTT optimizer, and
+self-validation early-stop rule are locked in `configs/study.yaml` and
+`evidence/icml2022_baseline_lock.md`.
 
 ## Environment
 
-The existing virtual environment is `.venv` under this E-drive project. Keep package
-caches and temporary files on E as well. Do not create another environment on C.
-
-From WSL:
+The existing environment is on E:
 
 ```bash
 cd /mnt/e/cs/文章/icssa2027/SafeTTA-MRI
-export UV_CACHE_DIR=/mnt/e/.codex-cache/icssa2027/uv
-export TMPDIR=/mnt/e/.codex-cache/icssa2027/tmp
+export PYTHONPATH="$PWD/src"
 ```
 
-## Quick Verification
-
-Run the focused algorithm tests:
+Run focused verification:
 
 ```bash
-PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest \
-  tests/test_adaptation.py \
-  tests/test_benchmark.py \
-  tests/test_safety_diagnostics.py \
-  tests/test_safety_diagnostic_runner.py \
-  -q -p no:cacheprovider
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest -q -p no:cacheprovider
 ```
 
-Run a synthetic end-to-end volume:
+## Real-Data Workflow
+
+Set a private ID salt after locking the checkpoint and public TTA reference, then run the
+resumable oracle study:
 
 ```bash
-.venv/bin/python scripts/run_synthetic_smoke.py \
-  --output runs/synthetic_smoke.json \
-  --device cpu
+export MBA_MRI_ID_SALT='<private-value-at-least-16-bytes>'
+
+.venv/bin/python scripts/run_oracle_study.py \
+  --data-root multicoil_train \
+  --checkpoint ../ttt_for_deep_learning_cs/varnet_model_checkpoints/varnet_model_checkpoints/knee_with_self_supervision.pt \
+  --official-repo ../ttt_for_deep_learning_cs \
+  --bart ../tools/bart-0.9.00/usr/bin/bart \
+  --study-config configs/study.yaml \
+  --output runs/oracle-benefit.jsonl \
+  --device cuda --maximum-volumes 30
 ```
 
-Synthetic output verifies engineering behavior only. It is not a paper result.
-
-## Main Real-Data Workflow
-
-Real-data commands require an authorized fastMRI directory and a private salt of at
-least 16 bytes:
+Run a 10-volume engineering pilot with shortened TTT before the formal study:
 
 ```bash
-export SAFETTA_ID_SALT='<private-local-value>'
+.venv/bin/python scripts/run_oracle_study.py \
+  --data-root multicoil_train \
+  --checkpoint ../ttt_for_deep_learning_cs/varnet_model_checkpoints/varnet_model_checkpoints/knee_with_self_supervision.pt \
+  --official-repo ../ttt_for_deep_learning_cs \
+  --bart ../tools/bart-0.9.00/usr/bin/bart \
+  --study-config configs/study.yaml \
+  --output runs/icml2022-engineering-pilot.jsonl \
+  --device cuda --maximum-volumes 10 --allow-pilot \
+  --ttt-max-epochs 10 --ttt-window-size 1
 ```
 
-1. Audit the data structure without writing raw paths:
+Pilot overrides change the procedure identity and are not manuscript results. Without
+`--allow-pilot`, the runner enforces the locked 2500-epoch/100-window recipe and at least
+30 volumes per condition. Every ledger row contains baseline/adapted NMSE, PSNR, SSIM,
+their deltas, runtime, and early-stop diagnostics.
+
+Analyze the completed ledger:
 
 ```bash
-.venv/bin/python scripts/audit_fastmri_data.py \
-  --data-root '<fastMRI-root>' \
-  --output '<audit.json>'
+.venv/bin/python scripts/analyze_benefit_study.py \
+  --ledger runs/oracle-benefit.jsonl \
+  --analysis-config configs/analysis.yaml \
+  --output runs/benefit-report.json
 ```
 
-2. Train the two source checkpoint types used by the four-cell experiment. Repeat for
-the three seeds in `configs/protocol.yaml`:
+No gate is trained in Stage I. The first decision is solely whether delta PSNR remains
+heterogeneous within the acceleration, mask-family, and compound-operator conditions.
+Center/scanner grouping is deliberately deferred.
+
+Run the first CPU-only predictor feasibility test on the completed Stage-I ledger:
 
 ```bash
-.venv/bin/python scripts/train_source.py \
-  --data-root '<fastMRI-root>' \
-  --source-config configs/source_training.yaml \
-  --split-manifest '<source-split.json>' \
-  --checkpoint '<checkpoint.pt>' \
-  --seed 104729 \
-  --initializer-kind spatial_encoder \
-  --device cuda
+.venv/bin/python scripts/analyze_delta_psnr.py \
+  --ledger runs/stage1-random-r4-central5.jsonl \
+  --analysis-config configs/analysis.yaml \
+  --output runs/stage1-random-r4-central5-delta-psnr-report.json
 ```
 
-Use `fixed_descriptor_encoder` for B3/B4 and `spatial_encoder` for B5/P.
+This reports Ridge regression with five volume-level folds for acquisition-only,
+initial-quality-only, measurement-only, acquisition-plus-initial,
+initial-plus-measurement, and all pre-TTA features. It also reports 95% percentile
+confidence intervals from complete-volume bootstrap resampling. The binary control is
+`delta_psnr_db > 0.5`.
 
-3. Prepare the test design, seal the protocol after all draft decisions are resolved,
-and run the main benchmark:
-
-```bash
-.venv/bin/python scripts/prepare_formal_design.py --help
-.venv/bin/python scripts/seal_protocol.py --help
-.venv/bin/python scripts/run_formal_benchmark.py --help
-```
-
-4. Convert raw outcomes into tables and run the paired analysis:
-
-```bash
-.venv/bin/python scripts/materialize_results.py --help
-.venv/bin/python scripts/analyze_results.py --help
-```
-
-The checked-in protocol is deliberately `preregistration_draft`; formal execution
-must fail until it is completed and sealed.
-
-## Paper
-
-The working manuscript is `paper/SafeTTA-MRI_ICASSP2027_draft.md`. Its result cells
-remain placeholders until real checkpoints and test outcomes exist.
+The primary hypothesis test is the paired out-of-fold comparison of
+`initial-quality-only` versus `initial-plus-measurement`; its bootstrap intervals are
+reported for MAE gain, Spearman gain, and worthwhile-volume AUROC gain.

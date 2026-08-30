@@ -1,42 +1,27 @@
-# Real-data access and governance status
+# Real-data readiness
 
-Status date: 2026-08-18  
-Status: **not ready for real-data execution**
+Status date: 2026-08-28
 
-This file records only non-sensitive readiness states. Do not place credentials, access URLs,
-raw paths, released filenames, patient identifiers, salts, DUA text, or restricted metadata
-here. Private authorization evidence belongs under `evidence/private/`, which is excluded from
-version control.
+The local `multicoil_train/` directory is available, but a manuscript run still requires:
 
-| Requirement | State | Evidence needed before use |
-|---|---|---|
-| Authorized fastMRI access | missing | Accountable human records lawful access basis and access date locally |
-| Applicable data-use agreement | missing | Human-reviewed DUA/version and allowed-use summary |
-| Institutional ethics/secondary-use determination | unresolved | Actual approval, exemption, waiver, or documented not-applicable determination |
-| Dataset release/version | missing | Version or acquisition date and official citation |
-| Local data root | not recorded | User supplies a local authorized directory at run time; never commit the path |
-| Private pseudonymization salt | missing | At least 16 bytes, supplied only through `SAFETTA_ID_SALT`; the same private value must be used for audit, split construction, source training, and benchmark lookup |
-| Acquisition-volume structural audit | not run | `scripts/audit_fastmri_data.py` output with no raw paths |
-| Patient grouping key | unavailable/unverified | Authorized linkage key and audit, or retain the explicit patient-overlap limitation |
-| Volume-disjoint split manifest | missing | Pseudonymous IDs, split labels, grouping unit, seed and manifest hash |
-| Development/sealed-test eligibility | not established | Inclusion/exclusion rules applied before target inspection |
+- an exact canonical VarNet checkpoint and its SHA-256 identity;
+- confirmation that the fixed TTA matches the public procedure claimed in the paper;
+- a frozen study configuration and planned volume count;
+- a private pseudonym salt supplied through `MBA_MRI_ID_SALT`.
 
-Until every applicable row is resolved, real-data commands must be treated as blocked by
-governance rather than replaced with fabricated or synthetic paper results. The permitted next
-audit, once lawful access is documented, is:
+Raw paths, filenames, identifiers, access credentials, and the private salt must not be
+committed. The runner derives path-free HMAC volume IDs and assigns predictor roles before
+retrospective conditions are generated.
 
-```powershell
-$env:SAFETTA_ID_SALT = '<private value supplied locally>'
-uv run --extra dev --extra analysis python scripts/audit_fastmri_data.py `
-  --data-root '<authorized local directory>' `
-  --output evidence/private/fastmri_structure_audit.json
+```bash
+export MBA_MRI_ID_SALT='<private-value-at-least-16-bytes>'
+.venv/bin/python scripts/run_oracle_study.py \
+  --data-root multicoil_train \
+  --checkpoint '<canonical-varnet-checkpoint>' \
+  --study-config configs/study.yaml \
+  --output runs/oracle-benefit.jsonl \
+  --device cuda
 ```
 
-The generated audit proves acquisition-volume structure only. It does not prove that separate
-files belong to separate patients. Both the audit and formal readers derive the same path-free
-HMAC pseudonym from the data-root-relative volume path; an unsalted filename hash is rejected.
-
-After the private human records exist, follow `HUMAN_EVIDENCE_WORKFLOW.md` to create the path-free
-schema-v2 governance attestation. A hand-written boolean authorization is not accepted by the
-formal seal; the builder binds the exact private records and an accountable human review while
-explicitly disclaiming legal/ethics judgment by the software.
+No synthetic run may be reported as empirical MRI evidence.
+The current fixed-step TTA is pilot-only and requires the explicit `--allow-pilot` flag.

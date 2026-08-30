@@ -18,6 +18,8 @@ results/raw/
 *.hdf5
 *.pt
 *.pth
+*.tar
+central5_*/
 
 # Local LaTeX build and visual-inspection intermediates; keep the reviewed PDF explicitly.
 paper/venue/*.aux

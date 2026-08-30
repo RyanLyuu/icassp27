@@ -1,0 +1,13 @@
+schema_version: 1
+worthwhile_benefit: 0.01
+harmful_benefit: -0.01
+ridge_penalty: 1.0
+stage1_minimum_volumes_per_condition: 8
+stage1_minimum_within_condition_sd: 0.02
+stage1_minimum_harmful_fraction: 0.10
+stage1_minimum_worthwhile_fraction: 0.10
+stage1_minimum_eligible_conditions: 1
+stage1_worthwhile_delta_psnr_db: 0.5
+stage1_harmful_delta_psnr_db: -0.5
+stage2_minimum_mean_spearman: 0.25
+stage2_minimum_spearman_gain_over_best_baseline: 0.05

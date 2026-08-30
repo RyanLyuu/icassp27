@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 import torch
 
-from safetta_mri.metrics import (
+from measure_before_adapt_mri.metrics import (
     aggregate_slice_metrics,
     evaluate_slice_metrics,
     evaluate_volume,

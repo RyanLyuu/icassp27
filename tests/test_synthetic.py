@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import torch
 
-from safetta_mri.masks import generate_cartesian_mask
-from safetta_mri.operators import fft2c
-from safetta_mri.synthetic import (
+from measure_before_adapt_mri.masks import generate_cartesian_mask
+from measure_before_adapt_mri.operators import fft2c
+from measure_before_adapt_mri.synthetic import (
     generate_complex_phantom,
     generate_sensitivity_maps,
     make_synthetic_acquisition,

@@ -1,0 +1,45 @@
+schema_version: 1
+study_id: measure_before_you_adapt_mri_v1
+backbone_id: icml2022_ttt_public_varnet_knee_with_self_supervision
+checkpoint_sha256: 0753fa9723e4321fcb99ae961d685929c7fccfe559e9bd450d80901ee366af87
+public_tta_reference: https://github.com/MLI-lab/ttt_for_deep_learning_cs@761d82233e38c05645eb97adbd3bfeca8a93889a
+split:
+  seed: mba-mri-volume-role-v1
+  predictor_test_fraction: 0.30
+acquisition_seed: 20260828
+probe:
+  fraction: 0.10
+  minimum_lines: 4
+official_tta:
+  procedure_id: icml2022_ttt_varnet_self_validation_v1
+  learning_rate: 0.0001
+  max_epochs: 2500
+  window_size: 100
+  validation_fraction: 0.05
+  seed: 20260828
+conditions:
+  - id: random_r4
+    shift_family: acceleration
+    mask_family: variable_density_random
+    effective_acceleration: 4
+    acs_fraction: 0.08
+  - id: random_r6
+    shift_family: acceleration
+    mask_family: variable_density_random
+    effective_acceleration: 6
+    acs_fraction: 0.06
+  - id: random_r8
+    shift_family: acceleration
+    mask_family: variable_density_random
+    effective_acceleration: 8
+    acs_fraction: 0.04
+  - id: equispaced_r4
+    shift_family: mask_family
+    mask_family: jittered_equispaced
+    effective_acceleration: 4
+    acs_fraction: 0.08
+  - id: equispaced_r8
+    shift_family: compound_operator
+    mask_family: jittered_equispaced
+    effective_acceleration: 8
+    acs_fraction: 0.04

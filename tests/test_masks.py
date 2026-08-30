@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 import torch
 
-from safetta_mri.masks import (
+from measure_before_adapt_mri.masks import (
     generate_cartesian_mask,
     generate_mask_from_condition,
 )

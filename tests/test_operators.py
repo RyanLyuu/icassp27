@@ -7,7 +7,7 @@ from collections.abc import Callable
 import pytest
 import torch
 
-from safetta_mri.operators import (
+from measure_before_adapt_mri.operators import (
     fft2c,
     ifft2c,
     multi_coil_adjoint,

@@ -1,0 +1,258 @@
+"""Run the locked ICML 2022 No-TTA/TTA baseline and write the oracle ledger."""
+
+from __future__ import annotations
+
+import argparse
+import os
+from pathlib import Path
+
+import torch
+
+from measure_before_adapt_mri.benefit import load_benefit_ledger, write_benefit_ledger
+from measure_before_adapt_mri.fastmri import FastMRIVolumeReader, derive_volume_id
+from measure_before_adapt_mri.masks import generate_cartesian_mask
+from measure_before_adapt_mri.official_experiment import run_official_oracle_volume
+from measure_before_adapt_mri.official_ttt import OfficialTTTConfig, load_official_knee_varnet
+from measure_before_adapt_mri.study import (
+    assign_predictor_roles,
+    load_study_definition,
+    select_probe_mask,
+    stable_seed,
+)
+
+
+def _read_volume(
+    reader: FastMRIVolumeReader, slice_indices: tuple[int, ...]
+) -> tuple[torch.Tensor, torch.Tensor]:
+    if not slice_indices:
+        raise ValueError("at least one slice index is required")
+    if any(index < 0 or index >= len(reader) for index in slice_indices):
+        raise ValueError("central slice index is outside the volume")
+    first = reader.read_slice(slice_indices[0])
+    metadata = reader.metadata
+    kspace = torch.empty(
+        (
+            len(slice_indices),
+            metadata.number_of_coils,
+            metadata.encoding_height,
+            metadata.encoding_width,
+        ),
+        dtype=first.kspace.dtype,
+    )
+    target = torch.empty(
+        (len(slice_indices), *metadata.prepared_target_shape),
+        dtype=first.reconstruction_rss.dtype,
+    )
+    kspace[0].copy_(first.kspace)
+    target[0].copy_(first.reconstruction_rss)
+    for output_index, slice_index in enumerate(slice_indices[1:], start=1):
+        item = reader.read_slice(slice_index)
+        kspace[output_index].copy_(item.kspace)
+        target[output_index].copy_(item.reconstruction_rss)
+    return kspace, target
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data-root", type=Path, required=True)
+    parser.add_argument(
+        "--volume-id-root",
+        type=Path,
+        help="original root used to derive stable IDs when data-root is a worker subset",
+    )
+    parser.add_argument(
+        "--partitioned-run",
+        action="store_true",
+        help="allow a formal condition to be split across multiple worker processes",
+    )
+    parser.add_argument("--checkpoint", type=Path, required=True)
+    parser.add_argument("--study-config", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
+    parser.add_argument("--maximum-volumes", type=int)
+    parser.add_argument(
+        "--central-slices",
+        type=int,
+        default=5,
+        help="fixed odd number of central slices aggregated as one volume (default: 5)",
+    )
+    parser.add_argument(
+        "--condition-id",
+        action="append",
+        help="pilot-only condition filter; repeat to select multiple conditions",
+    )
+    parser.add_argument("--official-repo", type=Path, required=True)
+    parser.add_argument("--bart", type=Path, help="BART executable providing ecalib")
+    parser.add_argument("--ttt-max-epochs", type=int)
+    parser.add_argument("--ttt-window-size", type=int)
+    parser.add_argument(
+        "--allow-pilot",
+        action="store_true",
+        help="allow fewer than four volumes, shortened TTT, or RSS sensitivity fallback",
+    )
+    args = parser.parse_args()
+    if args.maximum_volumes is not None and args.maximum_volumes <= 0:
+        raise ValueError("--maximum-volumes must be positive")
+    if args.central_slices <= 0 or args.central_slices % 2 == 0:
+        raise ValueError("--central-slices must be a positive odd integer")
+    if args.device == "cuda" and not torch.cuda.is_available():
+        raise RuntimeError("CUDA was requested but is unavailable")
+    salt = os.environ.get("MBA_MRI_ID_SALT")
+    if salt is None or len(salt.encode("utf-8")) < 16:
+        raise RuntimeError("MBA_MRI_ID_SALT must contain at least 16 private bytes")
+    definition = load_study_definition(args.study_config)
+    if definition.checkpoint_sha256 is None:
+        raise RuntimeError("study checkpoint_sha256 is unlocked; set it before a real-data run")
+    if definition.public_tta_reference is None:
+        raise RuntimeError("public_tta_reference is unlocked")
+    if (args.ttt_max_epochs is not None or args.ttt_window_size is not None) and not args.allow_pilot:
+        raise RuntimeError("TTT overrides require --allow-pilot and are ineligible for Stage I")
+    # A staged formal run may select one locked condition (for example,
+    # random_r4) while retaining the full TTT recipe and volume threshold.
+    if (
+        args.maximum_volumes is not None
+        and args.maximum_volumes < 30
+        and not args.allow_pilot
+        and not args.partitioned_run
+    ):
+        raise RuntimeError("formal Stage I requires at least 30 volumes per condition")
+    paths = sorted((*args.data_root.glob("*.h5"), *args.data_root.glob("*.hdf5")))
+    if not paths:
+        raise ValueError("data root contains no .h5 or .hdf5 volumes")
+    if args.maximum_volumes is not None:
+        paths = paths[: args.maximum_volumes]
+    readers: list[FastMRIVolumeReader] = []
+    id_root = args.volume_id_root or args.data_root
+    id_root = id_root.resolve(strict=True)
+    for path in paths:
+        try:
+            stable_id = derive_volume_id(
+                id_root / path.name,
+                data_root=id_root,
+                id_salt=salt,
+            )
+            readers.append(
+                FastMRIVolumeReader(
+                    path,
+                    data_root=args.data_root,
+                    pseudonymous_id=stable_id,
+                    id_salt=salt,
+                )
+            )
+        except (OSError, TypeError, ValueError) as error:
+            print(f"excluded unreadable volume {path.name}: {error}", flush=True)
+    if not readers:
+        raise RuntimeError("no readable fastMRI volumes remain")
+    if len(readers) < 30 and not args.allow_pilot and not args.partitioned_run:
+        raise RuntimeError("formal Stage I requires at least 30 readable volumes")
+    volume_ids = [reader.metadata.volume_id for reader in readers]
+    if len(volume_ids) < 4 and args.allow_pilot:
+        roles = {volume_id: "predictor_train" for volume_id in volume_ids}
+    else:
+        roles = assign_predictor_roles(
+            volume_ids,
+            seed=definition.split_seed,
+            test_fraction=definition.predictor_test_fraction,
+        )
+    if "MLI-lab/ttt_for_deep_learning_cs" not in definition.public_tta_reference:
+        raise RuntimeError("study does not reference the locked ICML 2022 repository")
+    model = load_official_knee_varnet(
+        args.checkpoint,
+        official_repo=args.official_repo,
+        bart_executable=args.bart,
+        allow_sensitivity_fallback=args.allow_pilot,
+        expected_sha256=definition.checkpoint_sha256,
+        device=args.device,
+    )
+    locked = definition.official_tta
+    selected_max_epochs = args.ttt_max_epochs or locked.max_epochs
+    selected_window_size = args.ttt_window_size or locked.window_size
+    pilot_suffix = (
+        f"_pilot_e{selected_max_epochs}_w{selected_window_size}"
+        if args.ttt_max_epochs is not None or args.ttt_window_size is not None
+        else ""
+    )
+    sensitivity_suffix = "_rss_sensitivity" if args.bart is None else ""
+    official_config = OfficialTTTConfig(
+        procedure_id=f"{locked.procedure_id}{pilot_suffix}{sensitivity_suffix}",
+        learning_rate=locked.learning_rate,
+        max_epochs=selected_max_epochs,
+        window_size=selected_window_size,
+        validation_fraction=locked.validation_fraction,
+        seed=locked.seed,
+    )
+    completed = list(load_benefit_ledger(args.output)) if args.output.exists() else []
+    completed_keys = {(row.volume_id, row.condition_id) for row in completed}
+    conditions = definition.conditions
+    if args.condition_id is not None:
+        requested = set(args.condition_id)
+        conditions = tuple(item for item in conditions if item.condition_id in requested)
+        missing = requested - {item.condition_id for item in conditions}
+        if missing:
+            raise ValueError(f"unknown condition IDs: {sorted(missing)}")
+    for reader in readers:
+        if args.central_slices > len(reader):
+            raise ValueError(
+                f"volume {reader.metadata.volume_id} has only {len(reader)} slices; "
+                f"cannot select {args.central_slices} central slices"
+            )
+        center = len(reader) // 2
+        half = args.central_slices // 2
+        central_indices = tuple(range(center - half, center + half + 1))
+        full_kspace, target = _read_volume(reader, central_indices)
+        width = full_kspace.shape[-1]
+        for condition in conditions:
+            key = (reader.metadata.volume_id, condition.condition_id)
+            if key in completed_keys:
+                continue
+            mask_seed = stable_seed(
+                definition.acquisition_seed,
+                reader.metadata.volume_id,
+                condition.condition_id,
+            )
+            acquired, metadata = generate_cartesian_mask(
+                width,
+                effective_acceleration=condition.effective_acceleration,
+                acs_fraction=condition.acs_fraction,
+                seed=mask_seed,
+                family=condition.mask_family,
+            )
+            probe = select_probe_mask(
+                acquired,
+                acs_start=metadata.acs_start,
+                acs_stop=metadata.acs_stop,
+                fraction=definition.probe_fraction,
+                minimum_lines=definition.minimum_probe_lines,
+                seed=stable_seed(mask_seed, "probe"),
+            )
+            common = dict(
+                source_model=model,
+                full_kspace=full_kspace,
+                target_magnitude=target,
+                acquired_mask=acquired,
+                probe_mask=probe,
+                effective_acceleration=metadata.actual_effective_acceleration,
+                acs_fraction=metadata.acs_count / width,
+                volume_id=reader.metadata.volume_id,
+                condition_id=condition.condition_id,
+                shift_family=condition.shift_family,
+                predictor_role=roles[reader.metadata.volume_id],  # type: ignore[arg-type]
+                backbone_id=f"{definition.backbone_id}:{definition.checkpoint_sha256}",
+            )
+            row = run_official_oracle_volume(
+                **common,
+                tta_config=official_config,
+                seed=stable_seed(
+                    definition.acquisition_seed,
+                    reader.metadata.volume_id,
+                    condition.condition_id,
+                ),
+            )
+            completed.append(row)
+            completed_keys.add(key)
+            write_benefit_ledger(args.output, completed)
+            print(f"completed {reader.metadata.volume_id} {condition.condition_id}", flush=True)
+
+
+if __name__ == "__main__":
+    main()

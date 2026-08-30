@@ -1,4 +1,4 @@
-"""Tests for strict fastMRI source records and volume-level split isolation."""
+"""Tests for strict fastMRI volume access."""
 
 from __future__ import annotations
 
@@ -10,15 +10,11 @@ import numpy as np
 import pytest
 import torch
 
-from safetta_mri.fastmri import (
+from measure_before_adapt_mri.fastmri import (
     FastMRIVolumeReader,
-    SourceSplitAssignment,
-    SourceSplitManifest,
-    build_source_split_manifest,
     center_crop_prediction,
     center_crop_reconstruction_rss,
     derive_volume_id,
-    source_split_manifest_from_mapping,
 )
 
 SALT = "test-fastmri-pseudonym-salt-32-bytes"
@@ -140,46 +136,3 @@ def test_center_crop_conventions_match_target_width_and_shape() -> None:
     torch.testing.assert_close(cropped_prediction, prediction[2:10, 3:11])
     with pytest.raises(ValueError, match="smaller"):
         center_crop_prediction(torch.ones(7, 8), prepared)
-
-
-def test_source_split_is_deterministic_volume_disjoint_and_hash_stable() -> None:
-    ids = tuple(f"vol-{index}" for index in range(10))
-    first = build_source_split_manifest(ids, seed="split-seed", train_fraction=0.7)
-    second = build_source_split_manifest(reversed(ids), seed="split-seed", train_fraction=0.7)
-
-    assert first.to_dict() == second.to_dict()
-    assert first.semantic_hash == second.semantic_hash
-    train = set(first.volume_ids("train"))
-    dev = set(first.volume_ids("dev"))
-    assert train and dev
-    assert train.isdisjoint(dev)
-    assert train | dev == set(ids)
-
-
-def test_source_manifest_rejects_cross_role_duplicates_and_test_roles() -> None:
-    with pytest.raises(ValueError, match="more than once"):
-        SourceSplitManifest(
-            seed="seed",
-            assignments=(
-                SourceSplitAssignment("vol-a", "train"),
-                SourceSplitAssignment("vol-a", "dev"),
-            ),
-        )
-
-    mapping = {
-        "schema_version": 1,
-        "purpose": "source_train_dev_only",
-        "grouping_unit": "acquisition_volume",
-        "seed": "seed",
-        "assignments": [
-            {"volume_id": "vol-a", "role": "train"},
-            {"volume_id": "vol-b", "role": "test"},
-        ],
-    }
-    with pytest.raises(ValueError, match="test roles are forbidden"):
-        source_split_manifest_from_mapping(mapping)
-
-    mapping["assignments"][1]["role"] = "dev"
-    mapping["sealed_test_locked"] = True
-    with pytest.raises(ValueError, match="forbidden/unknown"):
-        source_split_manifest_from_mapping(mapping)
