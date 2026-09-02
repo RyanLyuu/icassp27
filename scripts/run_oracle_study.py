@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import csv
+import hashlib
+import json
 import os
+import subprocess
 from pathlib import Path
 
 import torch
@@ -52,6 +56,43 @@ def _read_volume(
     return kspace, target
 
 
+def _load_cohort_manifest(path: Path) -> tuple[set[tuple[str, str]], tuple[str, ...]]:
+    with path.open("r", encoding="utf-8", newline="") as handle:
+        reader = csv.DictReader(handle)
+        if reader.fieldnames is None or not {"volume_id", "condition"}.issubset(reader.fieldnames):
+            raise ValueError("cohort manifest must contain volume_id and condition columns")
+        keys = {
+            (row["volume_id"].strip(), row["condition"].strip())
+            for row in reader
+            if row["volume_id"].strip() and row["condition"].strip()
+        }
+    if not keys:
+        raise ValueError("cohort manifest contains no volume-condition jobs")
+    return keys, tuple(sorted({volume_id for volume_id, _ in keys}))
+
+
+def _git_commit(repository: Path) -> str | None:
+    try:
+        status = subprocess.run(
+            ["git", "-C", str(repository), "status", "--porcelain", "--untracked-files=no"],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        result = subprocess.run(
+            ["git", "-C", str(repository), "rev-parse", "HEAD"],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+    except (FileNotFoundError, subprocess.CalledProcessError):
+        return None
+    if status.stdout.strip():
+        raise RuntimeError("formal runs require a clean tracked git checkout")
+    value = result.stdout.strip().lower()
+    return value if 7 <= len(value) <= 64 else None
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-root", type=Path, required=True)
@@ -67,6 +108,15 @@ def main() -> None:
     )
     parser.add_argument("--checkpoint", type=Path, required=True)
     parser.add_argument("--study-config", type=Path, required=True)
+    parser.add_argument(
+        "--cohort-manifest",
+        type=Path,
+        help="locked CSV restricting formal jobs by volume_id and condition",
+    )
+    parser.add_argument(
+        "--experiment-code-commit",
+        help="git commit to record when the execution copy does not contain .git metadata",
+    )
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
     parser.add_argument("--maximum-volumes", type=int)
@@ -105,7 +155,9 @@ def main() -> None:
         raise RuntimeError("study checkpoint_sha256 is unlocked; set it before a real-data run")
     if definition.public_tta_reference is None:
         raise RuntimeError("public_tta_reference is unlocked")
-    if (args.ttt_max_epochs is not None or args.ttt_window_size is not None) and not args.allow_pilot:
+    if (
+        args.ttt_max_epochs is not None or args.ttt_window_size is not None
+    ) and not args.allow_pilot:
         raise RuntimeError("TTT overrides require --allow-pilot and are ineligible for Stage I")
     # A staged formal run may select one locked condition (for example,
     # random_r4) while retaining the full TTT recipe and volume threshold.
@@ -146,11 +198,19 @@ def main() -> None:
     if len(readers) < 30 and not args.allow_pilot and not args.partitioned_run:
         raise RuntimeError("formal Stage I requires at least 30 readable volumes")
     volume_ids = [reader.metadata.volume_id for reader in readers]
+    manifest_keys: set[tuple[str, str]] | None = None
+    manifest_volume_ids: tuple[str, ...] | None = None
+    if args.cohort_manifest is not None:
+        manifest_keys, manifest_volume_ids = _load_cohort_manifest(args.cohort_manifest)
+        readers = [reader for reader in readers if reader.metadata.volume_id in manifest_volume_ids]
+        volume_ids = [reader.metadata.volume_id for reader in readers]
+        if not readers:
+            raise RuntimeError("this data shard contains no volumes from the cohort manifest")
     if len(volume_ids) < 4 and args.allow_pilot:
         roles = {volume_id: "predictor_train" for volume_id in volume_ids}
     else:
         roles = assign_predictor_roles(
-            volume_ids,
+            manifest_volume_ids or tuple(volume_ids),
             seed=definition.split_seed,
             test_fraction=definition.predictor_test_fraction,
         )
@@ -190,6 +250,35 @@ def main() -> None:
         missing = requested - {item.condition_id for item in conditions}
         if missing:
             raise ValueError(f"unknown condition IDs: {sorted(missing)}")
+    effective_config = {
+        "study_config_sha256": hashlib.sha256(args.study_config.read_bytes()).hexdigest(),
+        "cohort_manifest_sha256": (
+            hashlib.sha256(args.cohort_manifest.read_bytes()).hexdigest()
+            if args.cohort_manifest is not None
+            else None
+        ),
+        "central_slices": args.central_slices,
+        "condition_ids": [item.condition_id for item in conditions],
+        "official_tta": {
+            "procedure_id": official_config.procedure_id,
+            "learning_rate": official_config.learning_rate,
+            "max_epochs": official_config.max_epochs,
+            "window_size": official_config.window_size,
+            "validation_fraction": official_config.validation_fraction,
+            "seed": official_config.seed,
+        },
+    }
+    config_sha256 = hashlib.sha256(
+        json.dumps(effective_config, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    experiment_commit = args.experiment_code_commit or _git_commit(
+        Path(__file__).resolve().parents[1]
+    )
+    official_commit = definition.public_tta_reference.rsplit("@", 1)[-1]
+    if not args.allow_pilot and experiment_commit is None:
+        raise RuntimeError(
+            "formal runs require git provenance; use --experiment-code-commit on exported copies"
+        )
     for reader in readers:
         if args.central_slices > len(reader):
             raise ValueError(
@@ -203,6 +292,8 @@ def main() -> None:
         width = full_kspace.shape[-1]
         for condition in conditions:
             key = (reader.metadata.volume_id, condition.condition_id)
+            if manifest_keys is not None and key not in manifest_keys:
+                continue
             if key in completed_keys:
                 continue
             mask_seed = stable_seed(
@@ -238,6 +329,12 @@ def main() -> None:
                 shift_family=condition.shift_family,
                 predictor_role=roles[reader.metadata.volume_id],  # type: ignore[arg-type]
                 backbone_id=f"{definition.backbone_id}:{definition.checkpoint_sha256}",
+                mask_seed=mask_seed,
+                central_slice_indices=central_indices,
+                checkpoint_sha256=definition.checkpoint_sha256,
+                official_code_commit=official_commit,
+                experiment_code_commit=experiment_commit,
+                experiment_config_sha256=config_sha256,
             )
             row = run_official_oracle_volume(
                 **common,

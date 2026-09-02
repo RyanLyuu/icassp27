@@ -14,6 +14,7 @@ data/
 checkpoints/
 runs/
 results/raw/
+results/formal/
 *.h5
 *.hdf5
 *.pt

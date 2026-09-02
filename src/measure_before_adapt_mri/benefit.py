@@ -50,6 +50,30 @@ def _finite(value: object, field: str, *, minimum: float | None = None) -> float
     return result
 
 
+def _optional_digest(value: object, field: str) -> str | None:
+    if value is None:
+        return None
+    if (
+        not isinstance(value, str)
+        or len(value) != 64
+        or any(character not in "0123456789abcdef" for character in value)
+    ):
+        raise ValueError(f"{field} must be a lowercase SHA-256 digest or null")
+    return value
+
+
+def _optional_commit(value: object, field: str) -> str | None:
+    if value is None:
+        return None
+    if (
+        not isinstance(value, str)
+        or not 7 <= len(value) <= 64
+        or any(character not in "0123456789abcdef" for character in value.lower())
+    ):
+        raise ValueError(f"{field} must be a hexadecimal git commit or null")
+    return value.lower()
+
+
 @dataclass(frozen=True, slots=True)
 class ReconstructionMetrics:
     """Oracle volume metrics, unavailable to the deployed predictor."""
@@ -99,6 +123,15 @@ class BenefitObservation:
     adapted: ReconstructionMetrics
     adaptation_seconds: float
     tta_diagnostics: Mapping[str, float] = dataclass_field(default_factory=dict)
+    mask_seed: int | None = None
+    central_slice_indices: tuple[int, ...] = ()
+    checkpoint_sha256: str | None = None
+    official_code_commit: str | None = None
+    experiment_code_commit: str | None = None
+    experiment_config_sha256: str | None = None
+    slice_tta_diagnostics: tuple[Mapping[str, float], ...] = ()
+    analysis_features: Mapping[str, float] = dataclass_field(default_factory=dict)
+    schema_version: int = 2
 
     def __post_init__(self) -> None:
         for value, field in (
@@ -131,6 +164,66 @@ class BenefitObservation:
                 raise ValueError(f"invalid TTA diagnostic name: {name!r}")
             diagnostics[name] = _finite(value, f"tta_diagnostics.{name}")
         object.__setattr__(self, "tta_diagnostics", diagnostics)
+        if self.schema_version not in (1, 2):
+            raise ValueError("schema_version must be 1 or 2")
+        if self.mask_seed is not None and (
+            isinstance(self.mask_seed, bool)
+            or not isinstance(self.mask_seed, int)
+            or self.mask_seed < 0
+        ):
+            raise ValueError("mask_seed must be a non-negative integer or null")
+        indices = tuple(self.central_slice_indices)
+        if any(
+            isinstance(index, bool) or not isinstance(index, int) or index < 0 for index in indices
+        ):
+            raise ValueError("central_slice_indices must contain non-negative integers")
+        if indices and len(indices) != len(set(indices)):
+            raise ValueError("central_slice_indices must be unique")
+        object.__setattr__(self, "central_slice_indices", indices)
+        object.__setattr__(
+            self, "checkpoint_sha256", _optional_digest(self.checkpoint_sha256, "checkpoint_sha256")
+        )
+        for field in ("official_code_commit", "experiment_code_commit"):
+            object.__setattr__(self, field, _optional_commit(getattr(self, field), field))
+        object.__setattr__(
+            self,
+            "experiment_config_sha256",
+            _optional_digest(self.experiment_config_sha256, "experiment_config_sha256"),
+        )
+        slice_diagnostics: list[dict[str, float]] = []
+        for slice_index, values in enumerate(self.slice_tta_diagnostics):
+            if not isinstance(values, Mapping):
+                raise TypeError("slice_tta_diagnostics entries must be mappings")
+            normalized_slice: dict[str, float] = {}
+            for name, value in values.items():
+                if not isinstance(name, str) or _FEATURE_NAME.fullmatch(name) is None:
+                    raise ValueError(f"invalid slice TTA diagnostic name: {name!r}")
+                normalized_slice[name] = _finite(
+                    value, f"slice_tta_diagnostics[{slice_index}].{name}"
+                )
+            slice_diagnostics.append(normalized_slice)
+        if slice_diagnostics and indices and len(slice_diagnostics) != len(indices):
+            raise ValueError("slice diagnostics must align with central_slice_indices")
+        object.__setattr__(self, "slice_tta_diagnostics", tuple(slice_diagnostics))
+        analysis_features: dict[str, float] = {}
+        for name, value in self.analysis_features.items():
+            if not isinstance(name, str) or _FEATURE_NAME.fullmatch(name) is None:
+                raise ValueError(f"invalid analysis feature name: {name!r}")
+            analysis_features[name] = _finite(value, f"analysis_features.{name}")
+        object.__setattr__(self, "analysis_features", analysis_features)
+        if self.schema_version == 1 and any(
+            (
+                self.mask_seed is not None,
+                bool(indices),
+                self.checkpoint_sha256 is not None,
+                self.official_code_commit is not None,
+                self.experiment_code_commit is not None,
+                self.experiment_config_sha256 is not None,
+                bool(slice_diagnostics),
+                bool(analysis_features),
+            )
+        ):
+            raise ValueError("schema_version 1 cannot carry schema_version 2 provenance")
 
     @property
     def relative_nmse_benefit(self) -> float:
@@ -153,8 +246,8 @@ class BenefitObservation:
         return self.adapted.nmse - self.baseline.nmse
 
     def to_dict(self) -> dict[str, object]:
-        return {
-            "schema_version": 1,
+        payload: dict[str, object] = {
+            "schema_version": self.schema_version,
             "volume_id": self.volume_id,
             "condition_id": self.condition_id,
             "shift_family": self.shift_family,
@@ -174,12 +267,28 @@ class BenefitObservation:
                 "delta_ssim": self.delta_ssim,
             },
         }
+        if self.schema_version == 2:
+            payload.update(
+                {
+                    "mask_seed": self.mask_seed,
+                    "central_slice_indices": list(self.central_slice_indices),
+                    "checkpoint_sha256": self.checkpoint_sha256,
+                    "official_code_commit": self.official_code_commit,
+                    "experiment_code_commit": self.experiment_code_commit,
+                    "experiment_config_sha256": self.experiment_config_sha256,
+                    "slice_tta_diagnostics": [
+                        dict(sorted(values.items())) for values in self.slice_tta_diagnostics
+                    ],
+                    "analysis_features": dict(sorted(self.analysis_features.items())),
+                }
+            )
+        return payload
 
     @classmethod
     def from_mapping(cls, value: object) -> BenefitObservation:
         if not isinstance(value, Mapping):
             raise TypeError("benefit ledger row must be a mapping")
-        expected = {
+        expected_v1 = {
             "schema_version",
             "volume_id",
             "condition_id",
@@ -195,7 +304,19 @@ class BenefitObservation:
             "tta_diagnostics",
             "oracle_targets",
         }
-        if set(value) != expected or value.get("schema_version") != 1:
+        schema_version = value.get("schema_version")
+        expected_v2 = expected_v1 | {
+            "mask_seed",
+            "central_slice_indices",
+            "checkpoint_sha256",
+            "official_code_commit",
+            "experiment_code_commit",
+            "experiment_config_sha256",
+            "slice_tta_diagnostics",
+            "analysis_features",
+        }
+        expected = expected_v1 if schema_version == 1 else expected_v2
+        if schema_version not in (1, 2) or set(value) != expected:
             raise ValueError("benefit ledger row has unsupported schema fields or version")
         features = value["features"]
         if not isinstance(features, Mapping):
@@ -216,9 +337,17 @@ class BenefitObservation:
             adapted=ReconstructionMetrics.from_mapping(value["adapted"], "adapted"),
             adaptation_seconds=_finite(value["adaptation_seconds"], "adaptation_seconds"),
             tta_diagnostics={
-                name: _finite(item, f"tta_diagnostics.{name}")
-                for name, item in diagnostics.items()
+                name: _finite(item, f"tta_diagnostics.{name}") for name, item in diagnostics.items()
             },
+            mask_seed=value.get("mask_seed"),  # type: ignore[arg-type]
+            central_slice_indices=tuple(value.get("central_slice_indices", ())),  # type: ignore[arg-type]
+            checkpoint_sha256=value.get("checkpoint_sha256"),  # type: ignore[arg-type]
+            official_code_commit=value.get("official_code_commit"),  # type: ignore[arg-type]
+            experiment_code_commit=value.get("experiment_code_commit"),  # type: ignore[arg-type]
+            experiment_config_sha256=value.get("experiment_config_sha256"),  # type: ignore[arg-type]
+            slice_tta_diagnostics=tuple(value.get("slice_tta_diagnostics", ())),  # type: ignore[arg-type]
+            analysis_features=value.get("analysis_features", {}),  # type: ignore[arg-type]
+            schema_version=int(schema_version),
         )
         targets = value["oracle_targets"]
         if not isinstance(targets, Mapping):
@@ -298,5 +427,7 @@ def load_benefit_ledger(path: Path | str) -> tuple[BenefitObservation, ...]:
             value = json.loads(line)
             rows.append(BenefitObservation.from_mapping(value))
         except (TypeError, ValueError, json.JSONDecodeError) as error:
-            raise ValueError(f"invalid benefit ledger row at line {line_number}: {error}") from error
+            raise ValueError(
+                f"invalid benefit ledger row at line {line_number}: {error}"
+            ) from error
     return validate_benefit_observations(rows)

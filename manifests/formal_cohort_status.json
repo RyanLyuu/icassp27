@@ -1,0 +1,12 @@
+{
+  "completed_by_condition": {
+    "equispaced_r4": 0,
+    "random_r4": 85,
+    "random_r6": 30
+  },
+  "completed_records": 115,
+  "expected_records": 255,
+  "expected_unique_volumes": 85,
+  "formal_analysis_ready": false,
+  "missing_records": 140
+}

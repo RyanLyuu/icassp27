@@ -9,7 +9,11 @@ from torch import Tensor
 
 from measure_before_adapt_mri.operators import multi_coil_forward
 
-__all__ = ["FEATURE_PROTOCOL_ID", "extract_pre_adaptation_features"]
+__all__ = [
+    "FEATURE_PROTOCOL_ID",
+    "extract_pre_adaptation_features",
+    "extract_repairability_features",
+]
 
 FEATURE_PROTOCOL_ID = "measurement_probe_v1"
 
@@ -46,6 +50,35 @@ def _summary(prefix: str, values: Tensor) -> dict[str, float]:
 def _ratio_by_axis(error_power: Tensor, target_power: Tensor, axis: tuple[int, ...]) -> Tensor:
     epsilon = torch.finfo(error_power.dtype).eps
     return error_power.sum(dim=axis) / target_power.sum(dim=axis).clamp_min(epsilon)
+
+
+@torch.no_grad()
+def extract_repairability_features(initial_reconstruction: Tensor) -> dict[str, float]:
+    """Return preregistered interpretability features kept outside predictor groups.
+
+    The locked predictor retains its original seven ``image_*`` features. This
+    side channel is analysis-only so adding high-frequency energy cannot alter
+    the formal prediction input schema.
+    """
+
+    if (
+        not isinstance(initial_reconstruction, Tensor)
+        or initial_reconstruction.ndim != 3
+        or not initial_reconstruction.is_complex()
+        or not bool(torch.isfinite(initial_reconstruction).all().item())
+    ):
+        raise ValueError("initial_reconstruction must be finite complex [slices, height, width]")
+    magnitude = initial_reconstruction.abs().to(torch.float64)
+    spectrum = torch.fft.fftshift(torch.fft.fft2(magnitude, norm="ortho"), dim=(-2, -1))
+    height, width = magnitude.shape[-2:]
+    y = torch.linspace(-1.0, 1.0, height, dtype=torch.float64, device=magnitude.device)
+    x = torch.linspace(-1.0, 1.0, width, dtype=torch.float64, device=magnitude.device)
+    yy, xx = torch.meshgrid(y, x, indexing="ij")
+    high_frequency = torch.sqrt(xx.square() + yy.square()) >= 0.5
+    power = spectrum.abs().square()
+    epsilon = torch.finfo(power.dtype).eps
+    ratio = power[..., high_frequency].sum() / power.sum().clamp_min(epsilon)
+    return {"repair_high_frequency_energy": float(ratio.item())}
 
 
 @torch.no_grad()
@@ -88,13 +121,18 @@ def extract_pre_adaptation_features(
         or not probe_reconstruction.is_complex()
         or not bool(torch.isfinite(probe_reconstruction).all().item())
     ):
-        raise ValueError("probe_reconstruction must be finite complex data matching initial_reconstruction")
+        raise ValueError(
+            "probe_reconstruction must be finite complex data matching initial_reconstruction"
+        )
     slices, coils, height, width = acquired_kspace.shape
     if initial_reconstruction.shape != (slices, height, width):
         raise ValueError("initial reconstruction geometry does not match acquired k-space")
     if sensitivity_maps.shape != acquired_kspace.shape:
         raise ValueError("sensitivity_maps must match acquired_kspace shape")
-    if sensitivity_maps.dtype != acquired_kspace.dtype or sensitivity_maps.device != acquired_kspace.device:
+    if (
+        sensitivity_maps.dtype != acquired_kspace.dtype
+        or sensitivity_maps.device != acquired_kspace.device
+    ):
         raise ValueError("sensitivity_maps must share k-space dtype and device")
 
     acquired = _line_mask(
@@ -150,7 +188,9 @@ def extract_pre_adaptation_features(
     predicted_probe = multi_coil_forward(probe_reconstruction, sensitivity_maps, probe)
     line_view = probe.reshape(1, 1, 1, width)
     target_probe = torch.where(
-        line_view, acquired_kspace, torch.zeros((), dtype=acquired_kspace.dtype, device=acquired_kspace.device)
+        line_view,
+        acquired_kspace,
+        torch.zeros((), dtype=acquired_kspace.dtype, device=acquired_kspace.device),
     )
     error_power = (predicted_probe - target_probe).abs().square().to(torch.float64)
     target_power = target_probe.abs().square().to(torch.float64)
@@ -170,8 +210,8 @@ def extract_pre_adaptation_features(
         band_mask = probe & (band_index == band)
         if bool(band_mask.any().item()):
             numerator = error_power[..., band_mask].sum()
-            denominator = target_power[..., band_mask].sum().clamp_min(
-                torch.finfo(torch.float64).eps
+            denominator = (
+                target_power[..., band_mask].sum().clamp_min(torch.finfo(torch.float64).eps)
             )
             value = float((numerator / denominator).item())
             count = float(band_mask.sum().item())

@@ -25,9 +25,9 @@ a TTA trajectory, or a post-adaptation metric. SSIM and NMSE remain auxiliary ou
 7. Test single-condition heterogeneity, then evaluate delta-PSNR prediction with strict
    volume-level cross-validation and disjoint train/test volumes.
 
-Stage I is a hard go/no-go. If fixed TTA benefit is not heterogeneous within shifts,
-the predictor study stops. Stage II proceeds only if measurement-grounded prediction
-outperforms OOD severity and initial-quality controls on unseen shift families.
+The early feasibility reports used internal go/no-go thresholds. Those scripts remain for
+reproducibility, but the formal ICASSP analysis reports the continuous distributions and locked
+feature comparisons without applying the old mechanical decision rule.
 
 ## Preserved Components
 
@@ -102,9 +102,9 @@ Analyze the completed ledger:
   --output runs/benefit-report.json
 ```
 
-No gate is trained in Stage I. The first decision is solely whether delta PSNR remains
-heterogeneous within the acceleration, mask-family, and compound-operator conditions.
-Center/scanner grouping is deliberately deferred.
+No gate is trained for the heterogeneity experiment. The formal study first reports whether delta
+PSNR remains heterogeneous within each locked condition. Center/scanner grouping is deliberately
+deferred.
 
 Run the first CPU-only predictor feasibility test on the completed Stage-I ledger:
 
@@ -124,3 +124,10 @@ confidence intervals from complete-volume bootstrap resampling. The binary contr
 The primary hypothesis test is the paired out-of-fold comparison of
 `initial-quality-only` versus `initial-plus-measurement`; its bootstrap intervals are
 reported for MAE gain, Spearman gain, and worthwhile-volume AUROC gain.
+
+## Formal ICASSP Experiment Suite
+
+The locked 85-volume, three-condition execution and analysis workflow is specified in
+[`formal_experiment_plan.markdown`](formal_experiment_plan.markdown). The exact current cohort and
+missing jobs are checked in under `manifests/`; CPU-side formal analyses live in
+`formal_experiments/` and refuse to run on an incomplete 255-record master ledger.

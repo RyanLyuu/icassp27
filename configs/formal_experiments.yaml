@@ -1,0 +1,26 @@
+schema_version: 1
+study_config: configs/study.yaml
+formal_conditions:
+  - random_r4
+  - random_r6
+  - equispaced_r4
+anchor_condition: random_r4
+expected_unique_volumes: 85
+central_slices: 5
+target: delta_psnr_db
+beneficial_threshold_db: 0.5
+harmful_threshold_db: -0.5
+prediction:
+  model: ridge
+  l2_penalty: 1.0
+  n_splits: 5
+  seed: 20260903
+bootstrap:
+  replicates: 5000
+  seed: 20260903
+selective_tta:
+  random_repetitions: 1000
+  seed: 20260903
+  thresholds_db: [-1.0, -0.5, 0.0, 0.25, 0.5, 0.75, 1.0, 1.5]
+exploratory_reference_ledger: runs/rq2-115.jsonl
+output_root: results/formal
