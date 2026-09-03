@@ -56,19 +56,37 @@ def _read_volume(
     return kspace, target
 
 
-def _load_cohort_manifest(path: Path) -> tuple[set[tuple[str, str]], tuple[str, ...]]:
+def _load_cohort_manifest(
+    path: Path,
+) -> tuple[set[tuple[str, str]], tuple[str, ...], dict[str, tuple[int, ...]]]:
     with path.open("r", encoding="utf-8", newline="") as handle:
         reader = csv.DictReader(handle)
         if reader.fieldnames is None or not {"volume_id", "condition"}.issubset(reader.fieldnames):
             raise ValueError("cohort manifest must contain volume_id and condition columns")
+        rows = list(reader)
         keys = {
             (row["volume_id"].strip(), row["condition"].strip())
-            for row in reader
+            for row in rows
             if row["volume_id"].strip() and row["condition"].strip()
         }
     if not keys:
         raise ValueError("cohort manifest contains no volume-condition jobs")
-    return keys, tuple(sorted({volume_id for volume_id, _ in keys}))
+    source_indices: dict[str, tuple[int, ...]] = {}
+    for row in rows:
+        volume_id = row["volume_id"].strip()
+        value = row.get("central_slice_indices", "").strip()
+        if not volume_id or not value:
+            continue
+        try:
+            indices = tuple(int(item) for item in value.split(";"))
+        except ValueError as error:
+            raise ValueError("central_slice_indices must be semicolon-separated integers") from error
+        if any(index < 0 for index in indices) or len(indices) != len(set(indices)):
+            raise ValueError("central_slice_indices must be unique non-negative integers")
+        previous = source_indices.setdefault(volume_id, indices)
+        if previous != indices:
+            raise ValueError(f"inconsistent central_slice_indices for {volume_id}")
+    return keys, tuple(sorted({volume_id for volume_id, _ in keys})), source_indices
 
 
 def _git_commit(repository: Path) -> str | None:
@@ -200,8 +218,11 @@ def main() -> None:
     volume_ids = [reader.metadata.volume_id for reader in readers]
     manifest_keys: set[tuple[str, str]] | None = None
     manifest_volume_ids: tuple[str, ...] | None = None
+    manifest_source_indices: dict[str, tuple[int, ...]] = {}
     if args.cohort_manifest is not None:
-        manifest_keys, manifest_volume_ids = _load_cohort_manifest(args.cohort_manifest)
+        manifest_keys, manifest_volume_ids, manifest_source_indices = _load_cohort_manifest(
+            args.cohort_manifest
+        )
         readers = [reader for reader in readers if reader.metadata.volume_id in manifest_volume_ids]
         volume_ids = [reader.metadata.volume_id for reader in readers]
         if not readers:
@@ -287,8 +308,21 @@ def main() -> None:
             )
         center = len(reader) // 2
         half = args.central_slices // 2
-        central_indices = tuple(range(center - half, center + half + 1))
-        full_kspace, target = _read_volume(reader, central_indices)
+        read_indices = tuple(range(center - half, center + half + 1))
+        source_indices = manifest_source_indices.get(reader.metadata.volume_id, read_indices)
+        if len(source_indices) != args.central_slices:
+            raise ValueError(
+                f"manifest has {len(source_indices)} central slice indices for "
+                f"{reader.metadata.volume_id}; expected {args.central_slices}"
+            )
+        if all(index < len(reader) for index in source_indices):
+            read_indices = source_indices
+        elif len(reader) != args.central_slices:
+            raise ValueError(
+                "manifest source slice indices exceed a dataset that is not a staged central-slice "
+                "volume"
+            )
+        full_kspace, target = _read_volume(reader, read_indices)
         width = full_kspace.shape[-1]
         for condition in conditions:
             key = (reader.metadata.volume_id, condition.condition_id)
@@ -330,7 +364,7 @@ def main() -> None:
                 predictor_role=roles[reader.metadata.volume_id],  # type: ignore[arg-type]
                 backbone_id=f"{definition.backbone_id}:{definition.checkpoint_sha256}",
                 mask_seed=mask_seed,
-                central_slice_indices=central_indices,
+                central_slice_indices=source_indices,
                 checkpoint_sha256=definition.checkpoint_sha256,
                 official_code_commit=official_commit,
                 experiment_code_commit=experiment_commit,
