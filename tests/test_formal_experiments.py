@@ -5,6 +5,7 @@ from pathlib import Path
 
 import numpy as np
 
+from formal_experiments.execution import load_volume_id_map, worker_volume_ids
 from formal_experiments.io import merge_analysis_sidecars, write_csv
 from formal_experiments.statistics import (
     INITIAL_FEATURES,
@@ -101,6 +102,30 @@ def test_group_kfold_keeps_all_conditions_of_a_volume_together() -> None:
     for volume_id in set(groups):
         volume_folds = {folds[index] for index, value in enumerate(groups) if value == volume_id}
         assert len(volume_folds) == 1
+
+
+def test_private_volume_id_map_and_worker_partitions(tmp_path: Path) -> None:
+    mapping = tmp_path / "volume_ids.csv"
+    mapping.write_text(
+        "filename,volume_id\nfile1.h5,volume-01\nfile2.h5,volume-02\n",
+        encoding="utf-8",
+    )
+    assert load_volume_id_map(mapping) == {
+        "file1.h5": "volume-01",
+        "file2.h5": "volume-02",
+    }
+
+    keys = {
+        ("volume-01", "random_r6"),
+        ("volume-01", "equispaced_r4"),
+        ("volume-02", "equispaced_r4"),
+        ("volume-03", "random_r6"),
+    }
+    partitions = [
+        worker_volume_ids(keys, workers=2, worker_index=index) for index in range(2)
+    ]
+    assert partitions[0].isdisjoint(partitions[1])
+    assert partitions[0] | partitions[1] == {"volume-01", "volume-02", "volume-03"}
 
 
 def test_complete_volume_bootstrap_resamples_conditions_as_one_cluster() -> None:

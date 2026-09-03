@@ -12,6 +12,7 @@ from pathlib import Path
 
 import torch
 
+from formal_experiments.execution import load_volume_id_map, worker_volume_ids
 from measure_before_adapt_mri.benefit import load_benefit_ledger, write_benefit_ledger
 from measure_before_adapt_mri.fastmri import FastMRIVolumeReader, derive_volume_id
 from measure_before_adapt_mri.masks import generate_cartesian_mask
@@ -120,10 +121,17 @@ def main() -> None:
         help="original root used to derive stable IDs when data-root is a worker subset",
     )
     parser.add_argument(
+        "--volume-id-map",
+        type=Path,
+        help="private execution CSV mapping H5 basenames to existing pseudonymous volume IDs",
+    )
+    parser.add_argument(
         "--partitioned-run",
         action="store_true",
         help="allow a formal condition to be split across multiple worker processes",
     )
+    parser.add_argument("--worker-count", type=int, default=1)
+    parser.add_argument("--worker-index", type=int, default=0)
     parser.add_argument("--checkpoint", type=Path, required=True)
     parser.add_argument("--study-config", type=Path, required=True)
     parser.add_argument(
@@ -165,8 +173,13 @@ def main() -> None:
         raise ValueError("--central-slices must be a positive odd integer")
     if args.device == "cuda" and not torch.cuda.is_available():
         raise RuntimeError("CUDA was requested but is unavailable")
+    if args.worker_count <= 0 or not 0 <= args.worker_index < args.worker_count:
+        raise ValueError("worker index must lie in [0, worker count)")
+    if args.worker_count > 1 and not args.partitioned_run:
+        raise ValueError("multiple workers require --partitioned-run")
+    volume_id_map = load_volume_id_map(args.volume_id_map) if args.volume_id_map else None
     salt = os.environ.get("MBA_MRI_ID_SALT")
-    if salt is None or len(salt.encode("utf-8")) < 16:
+    if volume_id_map is None and (salt is None or len(salt.encode("utf-8")) < 16):
         raise RuntimeError("MBA_MRI_ID_SALT must contain at least 16 private bytes")
     definition = load_study_definition(args.study_config)
     if definition.checkpoint_sha256 is None:
@@ -196,11 +209,16 @@ def main() -> None:
     id_root = id_root.resolve(strict=True)
     for path in paths:
         try:
-            stable_id = derive_volume_id(
-                id_root / path.name,
-                data_root=id_root,
-                id_salt=salt,
-            )
+            if volume_id_map is None:
+                stable_id = derive_volume_id(
+                    id_root / path.name,
+                    data_root=id_root,
+                    id_salt=salt,
+                )
+            else:
+                stable_id = volume_id_map.get(path.name)
+                if stable_id is None:
+                    raise ValueError("volume is absent from the private volume ID map")
             readers.append(
                 FastMRIVolumeReader(
                     path,
@@ -227,6 +245,14 @@ def main() -> None:
         volume_ids = [reader.metadata.volume_id for reader in readers]
         if not readers:
             raise RuntimeError("this data shard contains no volumes from the cohort manifest")
+        if args.worker_count > 1:
+            selected_ids = worker_volume_ids(
+                manifest_keys, workers=args.worker_count, worker_index=args.worker_index
+            )
+            readers = [reader for reader in readers if reader.metadata.volume_id in selected_ids]
+            volume_ids = [reader.metadata.volume_id for reader in readers]
+            if not readers:
+                raise RuntimeError("worker partition contains no cohort volumes")
     if len(volume_ids) < 4 and args.allow_pilot:
         roles = {volume_id: "predictor_train" for volume_id in volume_ids}
     else:
@@ -278,6 +304,12 @@ def main() -> None:
             if args.cohort_manifest is not None
             else None
         ),
+        "volume_id_map_sha256": (
+            hashlib.sha256(args.volume_id_map.read_bytes()).hexdigest()
+            if args.volume_id_map is not None
+            else None
+        ),
+        "worker_count": args.worker_count,
         "central_slices": args.central_slices,
         "condition_ids": [item.condition_id for item in conditions],
         "official_tta": {
